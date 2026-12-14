@@ -86,6 +86,7 @@ public class ParameterizedPetIT {
                 driver = new RemoteWebDriver(new URL(gridUrl), opts);
             } else if ("edge".equalsIgnoreCase(browser)) {
                 EdgeOptions opts = new EdgeOptions();
+                opts.addArguments("--no-sandbox", "--disable-dev-shm-usage");
                 if (HEADLESS) {
                     opts.addArguments("--headless=new");
                 }
@@ -96,6 +97,7 @@ public class ParameterizedPetIT {
                 driver = new RemoteWebDriver(new URL(gridUrl), opts);
             } else {
                 ChromeOptions opts = new ChromeOptions();
+                opts.addArguments("--no-sandbox", "--disable-dev-shm-usage");
                 if (HEADLESS) {
                     opts.addArguments("--headless=new");
                 }
