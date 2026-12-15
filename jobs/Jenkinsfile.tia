@@ -394,6 +394,12 @@ EOF
                     def testNames = sh(script: '''jq -r '.[] | select(.analysisType == "FT") | .testName' impactedTests.json | paste -sd ',' -''', returnStdout: true).trim()
                     echo "${testNames}"
 
+                    // An empty -Dit.test would make failsafe run every test, defeating TIA, so skip the module runs
+                    if (!testNames) {
+                        echo "No impacted functional tests returned by CTP for baseline '${env.BASELINE_ID}'; skipping UI test module runs."
+                        return
+                    }
+
                     // Run each test module parameterized with impacted tests from CTP
                     // NOTE: JUnit 5 parallel execution is currently disabled.
                     // To re-enable parallel mode for selenium-tests and playwright-tests, add these flags back
