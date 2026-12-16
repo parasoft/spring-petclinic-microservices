@@ -71,8 +71,7 @@ pipeline {
                     env.CI_LIB_LOG_LEVEL = params.CI_DEBUG ? 'debug' : 'info'
 
                     // Resolve buildId: BUILD_ID_OVERRIDE param wins, otherwise fall back to 'baseline'.
-                    // This keeps DTP/CTP publishing pinned to a fixed 'baseline' reference by default,
-                    // which the downstream Petclinic-tia pipeline reads via ParametersAction lookup.
+                    // This keeps DTP/CTP publishing pinned to a fixed 'baseline' reference by default.
                     if (params.BUILD_ID_OVERRIDE?.trim()) {
                         env.buildId = params.BUILD_ID_OVERRIDE.trim()
                         echo "Using BUILD_ID_OVERRIDE parameter: ${env.buildId}"
@@ -80,6 +79,10 @@ pipeline {
                         env.buildId = 'baseline'
                         echo "Using default buildId: ${env.buildId}"
                     }
+
+                    // Record the CTP baselineId published by this build. It is archived with the build's
+                    // artifacts so the downstream Petclinic-tia pipeline reads it from baseline-id.txt.
+                    writeFile file: 'baseline-id.txt', text: "${env.app_name}-${env.buildId}"
                 }
 
                 // Resolve instance metadata: UID, GID, public and private IP
@@ -113,41 +116,47 @@ pipeline {
                         withEnv(["ENCODED_SYSTEM=${encodedSystemName}", "ENCODED_ENV=${encodedEnvName}"]) {
 
                             // Retrieve systemId from CTP based on system name
-                            def systemResponse = sh(
-                                script: '''
-                                    if [ "${CI_DEBUG}" != "true" ]; then set +x; fi
-                                    curl -sk -u "${PARASOFT_USER}:${PARASOFT_PASS}" \
-                                        "${CTP_URL}/em/api/v3/systems?name=${ENCODED_SYSTEM}&limit=50&offset=0"
-                                ''',
+                            // (parsed with jq rather than Groovy JSON classes, which need Jenkins script approvals)
+                            sh '''
+                                if [ "${CI_DEBUG}" != "true" ]; then set +x; fi
+                                curl -sk -u "${PARASOFT_USER}:${PARASOFT_PASS}" -o ctp_systems.json \
+                                    "${CTP_URL}/em/api/v3/systems?name=${ENCODED_SYSTEM}&limit=50&offset=0"
+                                if [ "${CI_DEBUG}" = "true" ]; then
+                                    echo "CTP systems response:"
+                                    cat ctp_systems.json
+                                    echo
+                                fi
+                            '''
+                            def systemId = sh(
+                                script: '''jq -r --arg n "${CTP_SYSTEM_NAME}" '[.systems[]? | select(.name == $n) | .id][0] // empty' ctp_systems.json''',
                                 returnStdout: true
                             ).trim()
-                            if (params.CI_DEBUG) {
-                                echo "CTP systems response:\n${systemResponse}"
-                            }
-                            def systemJson = new groovy.json.JsonSlurperClassic().parseText(systemResponse)
-                            def systemId = systemJson.systems?.find { it.name == systemName }?.id
                             if (!systemId) {
                                 error("Failed to resolve systemId for system '${systemName}'.")
                             }
 
                             // Retrieve envId from CTP based on environment name and systemId
-                            def envResponse = sh(
-                                script: '''
-                                    if [ "${CI_DEBUG}" != "true" ]; then set +x; fi
-                                    curl -sk -u "${PARASOFT_USER}:${PARASOFT_PASS}" \
-                                        "${CTP_URL}/em/api/v3/environments?name=${ENCODED_ENV}&limit=50&offset=0"
-                                ''',
-                                returnStdout: true
-                            ).trim()
-                            if (params.CI_DEBUG) {
-                                echo "CTP environments response:\n${envResponse}"
+                            sh '''
+                                if [ "${CI_DEBUG}" != "true" ]; then set +x; fi
+                                curl -sk -u "${PARASOFT_USER}:${PARASOFT_PASS}" -o ctp_environments.json \
+                                    "${CTP_URL}/em/api/v3/environments?name=${ENCODED_ENV}&limit=50&offset=0"
+                                if [ "${CI_DEBUG}" = "true" ]; then
+                                    echo "CTP environments response:"
+                                    cat ctp_environments.json
+                                    echo
+                                fi
+                            '''
+                            def resolvedEnvId = ''
+                            withEnv(["CTP_SYSTEM_ID=${systemId}"]) {
+                                resolvedEnvId = sh(
+                                    script: '''jq -r --arg n "${CTP_ENV_NAME}" --arg sid "${CTP_SYSTEM_ID}" '[.environments[]? | select(.name == $n and (.systemId | tostring) == $sid) | .id][0] // empty' ctp_environments.json''',
+                                    returnStdout: true
+                                ).trim()
                             }
-                            def envJson = new groovy.json.JsonSlurperClassic().parseText(envResponse)
-                            def resolvedEnvId = envJson.environments?.find { it.name == envName && it.systemId == systemId }?.id
                             if (!resolvedEnvId) {
                                 error("Failed to resolve envId for environment '${envName}' and systemId '${systemId}'.")
                             }
-                            env.CTP_ENV_ID = resolvedEnvId.toString()
+                            env.CTP_ENV_ID = resolvedEnvId
                         }
                     }
                 }
@@ -505,7 +514,7 @@ EOF
     post {
         // archive jtest Artifacts after success
         success {
-            archiveArtifacts artifacts: 'target/jtest/ut/*', excludes: 'target/ut/.jtest/cache', followSymlinks: false
+            archiveArtifacts artifacts: 'target/jtest/ut/*,baseline-id.txt', excludes: 'target/ut/.jtest/cache', followSymlinks: false
         }
         // Clean after build
         always {

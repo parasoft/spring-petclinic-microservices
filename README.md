@@ -186,6 +186,19 @@ The following tools must be configured in **Manage Jenkins → Tools**:
 | Maven | `maven` |
 | JDK 17 | `JDK 17` |
 
+#### Plugins
+
+The pipelines use the following Jenkins plugins (the pipeline steps they provide are shown in parentheses):
+
+| Plugin | Used for |
+|---|---|
+| Pipeline (including Pipeline: Build Step) | Declarative pipelines and triggering `Petclinic-deploy` (`build job`) |
+| Git | Checking out the repository (`checkout scm`) |
+| Credentials Binding | Injecting `parasoft-demo-user` (`withCredentials`) |
+| Workspace Cleanup | Cleaning the workspace before each build (`cleanWs`) |
+| Copy Artifact | `Jenkinsfile.tia` copies the last successful `Petclinic-baseline` artifacts (`copyArtifacts`) |
+| xUnit | Publishing Jtest unit test results (`XUnitPublisher` with the `ParasoftType` tool) |
+
 #### Agent Requirements
 
 The Jenkins agent that executes the pipelines must have:
@@ -204,11 +217,7 @@ The pipelines reference each other by job name. The three jobs must be named exa
 | `Petclinic-deploy` | `Jenkinsfile.deploy` |
 | `Petclinic-tia` | `Jenkinsfile.tia` |
 
-`Petclinic-baseline` triggers `Petclinic-deploy` and is referenced by `Petclinic-tia` to look up the last successful baseline build ID.
-
-#### Script Approval (TIA pipeline only)
-
-`Jenkinsfile.tia` uses `Jenkins.instance.getItemByFullName(...)` to look up the last successful `Petclinic-baseline` build. This requires a one-time approval in **Manage Jenkins → In-process Script Approval** after the first run.
+`Petclinic-baseline` triggers `Petclinic-deploy`. `Petclinic-tia` copies the artifacts of the last successful `Petclinic-baseline` build, which include the unit test coverage/report files and `baseline-id.txt`. That file holds the CTP baseline ID (`<app name>-<build ID>`) the baseline build published and is used to query CTP for impacted tests. `Petclinic-baseline` must therefore have completed successfully before `Petclinic-tia` is run.
 
 #### Pipeline Parameters
 
